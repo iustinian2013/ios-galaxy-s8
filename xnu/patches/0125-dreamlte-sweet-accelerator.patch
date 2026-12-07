@@ -1,0 +1,87 @@
+--- /dev/null
++++ b/iokit/Kernel/arm/SweetAccelerator.cpp
+@@ -0,0 +1,60 @@
++/*
++ * Built-in IOAcceleratorES for SWEET / dreamlte: the service Metal.framework
++ * enumerates, so that a software Metal device plugin can be loaded.
++ *
++ * Metal.framework (iOS 16.7, _MTLRegisterDevices) does
++ *   IOServiceGetMatchingServices(IOServiceMatching("IOAcceleratorES"))
++ * and for every service calls _getMetalPluginClassForService, which reads
++ * two CFString registry properties:
++ *   MetalPluginName       bundle name, loaded with +[NSBundle bundleWithPath:]
++ *   MetalPluginClassName  class in that bundle (else the bundle's principal
++ *                         class); it must be a subclass of the Metal device
++ *                         base class
++ * then +alloc / -initWithAcceleratorPort:(io_service_t) and MTLAddDevice.
++ *
++ * There is no GPU behind this service. It only publishes the two properties
++ * and accepts no user clients; the plugin must not open the port.
++ *
++ * Off by default: boot-arg sweetmetal=1 registers the service. While it is
++ * registered, every process that links Metal (including backboardd) gets a
++ * device from the plugin.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(SWEET)
++#include <IOKit/IOService.h>
++#include <IOKit/IOKitKeys.h>
++#include <IOKit/IOLib.h>
++#include <pexpert/pexpert.h>
++
++#define SWEET_METAL_PLUGIN_NAME         "SweetMetal"
++#define SWEET_METAL_PLUGIN_CLASS        "SweetMTLDevice"
++
++class IOAcceleratorES : public IOService {
++	OSDeclareDefaultStructors(IOAcceleratorES);
++
++public:
++	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++};
++
++OSDefineMetaClassAndStructors(IOAcceleratorES, IOService);
++
++bool
++IOAcceleratorES::start(IOService *provider)
++{
++	uint32_t enable = 0;
++
++	if (!PE_parse_boot_argn("sweetmetal", &enable, sizeof(enable)) || enable == 0) {
++		return false;
++	}
++	if (!IOService::start(provider)) {
++		return false;
++	}
++	setProperty("MetalPluginName", SWEET_METAL_PLUGIN_NAME);
++	setProperty("MetalPluginClassName", SWEET_METAL_PLUGIN_CLASS);
++	registerService();
++	IOLog("SWEET METAL: IOAcceleratorES registered (plugin %s, class %s)\n",
++	    SWEET_METAL_PLUGIN_NAME, SWEET_METAL_PLUGIN_CLASS);
++	return true;
++}
++#endif /* SWEET */
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -71,6 +71,11 @@ const char * gIOKernelConfigTables =
+     "     'IOMatchCategory' = IOCoreSurfaceRoot;"
+     "   },"
+     "   {"
++    "     'IOClass'         = IOAcceleratorES;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = IOAcceleratorES;"
++    "   },"
++    "   {"
+     "     'IOClass'         = AppleCLCD;"
+     "     'IOProviderClass' = IOPlatformDevice;"
+ #if defined(ARM64_BOARD_CONFIG_A5XELTE)
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -15,6 +15,7 @@ iokit/Kernel/arm/SweetKeyStore.cpp                               optional iokitc
+ iokit/Kernel/arm/SweetWatchdog.cpp                               optional iokitcpp
+ iokit/Kernel/arm/SweetSurface.cpp                                optional iokitcpp
+ iokit/Kernel/arm/SweetFramebuffer.cpp                            optional iokitcpp
++iokit/Kernel/arm/SweetAccelerator.cpp                             optional iokitcpp
+ iokit/Kernel/arm/SweetBattery.cpp                                optional iokitcpp
+ iokit/Kernel/arm/hid/SweetHID.cpp                                optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEvent.cpp                              optional iokitcpp
